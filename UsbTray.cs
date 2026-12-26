@@ -21,11 +21,13 @@ internal sealed class UsbTray : Forms.Form
     private readonly Icon _icon;
     private Bitmap? _surface;
     private Rectangle _gear;
+    private Rectangle _folder;
     private Point _destination;
     private bool _busy;
     private string _state = "Unknown";
 
     public event EventHandler? ToggleRequested;
+    public event EventHandler? FolderRequested;
     public event EventHandler? SettingsRequested;
     public event EventHandler? ExitRequested;
     public Point Anchor { get; private set; }
@@ -38,7 +40,7 @@ internal sealed class UsbTray : Forms.Form
         StartPosition = Forms.FormStartPosition.Manual;
         AutoScaleMode = Forms.AutoScaleMode.None;
         AccessibleName = "vUSB virtual USB drive";
-        AccessibleDescription = "Click to move the disk between your VM and PC. Press S for settings, Escape to dismiss.";
+        AccessibleDescription = "Click to move the disk between your VM and PC. Press O to mount on this PC and open its folder, S for settings, Escape to dismiss.";
         _art = new Bitmap(Path.Combine(AppContext.BaseDirectory, "Hyper-V VHDX Toggle Manager", "vhdx-toggle-flash-drive.png"));
         using var small = new Bitmap(32, 32, PixelFormat.Format32bppPArgb);
         using (var graphics = Graphics.FromImage(small))
@@ -50,6 +52,7 @@ internal sealed class UsbTray : Forms.Form
         try { _icon = (Icon)Icon.FromHandle(iconHandle).Clone(); }
         finally { DestroyIcon(iconHandle); }
         _menu.Items.Add("Show USB", null, (_, _) => ShowUsb());
+        _menu.Items.Add("Open USB folder on this PC", null, (_, _) => { if (!_busy) FolderRequested?.Invoke(this, EventArgs.Empty); });
         _menu.Items.Add("Settings", null, (_, _) => OpenSettings());
         _menu.Items.Add(new Forms.ToolStripSeparator());
         _menu.Items.Add("Exit", null, (_, _) => ExitRequested?.Invoke(this, EventArgs.Empty));
@@ -70,7 +73,7 @@ internal sealed class UsbTray : Forms.Form
         _state = state;
         _busy = busy;
         _tray.Text = ("vUSB - " + hint)[..Math.Min(127, hint.Length + 7)];
-        _tooltip.SetToolTip(this, hint + "\nS: settings | Esc: dismiss");
+        _tooltip.SetToolTip(this, hint + "\nO: mount on this PC and open folder | S: settings | Esc: dismiss");
         if (Visible) { BuildSurface(); Present(255, _destination); }
     }
 
@@ -117,15 +120,18 @@ internal sealed class UsbTray : Forms.Form
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.InterpolationMode = InterpolationMode.HighQualityBicubic;
         g.DrawImage(_art, new Rectangle(22, 4, 142, 422), new Rectangle(280, 88, 464, 1378), GraphicsUnit.Pixel);
-        Color color = _busy ? Color.Gold : _state switch { "VM" => Color.DeepSkyBlue, "Host" => Color.MediumSpringGreen, _ => Color.SlateGray };
+        Color color = _busy ? Color.Gold : _state switch { "VM" => Color.Red, "Host" => Color.MediumSpringGreen, _ => Color.SlateGray };
         using var led = new SolidBrush(color);
         g.FillEllipse(led, 88, 132, 10, 10);
         using var background = new SolidBrush(Color.FromArgb(245, 36, 38, 43));
+        g.FillEllipse(background, 172, 328, 44, 44);
         g.FillEllipse(background, 172, 380, 44, 44);
         using var font = new Font("Segoe Fluent Icons", 21, FontStyle.Regular, GraphicsUnit.Pixel);
         using var brush = new SolidBrush(Color.WhiteSmoke);
         using var format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+        g.DrawString("\uE88E", font, brush, new RectangleF(172, 328, 44, 44), format);
         g.DrawString("\uE713", font, brush, new RectangleF(172, 380, 44, 44), format);
+        _folder = new Rectangle((int)(172 * Width / 236f), (int)(328 * Height / 440f), (int)(44 * Width / 236f), (int)(44 * Height / 440f));
         _gear = new Rectangle((int)(172 * Width / 236f), (int)(380 * Height / 440f), (int)(44 * Width / 236f), (int)(44 * Height / 440f));
     }
 
@@ -142,12 +148,16 @@ internal sealed class UsbTray : Forms.Form
         base.OnMouseUp(e);
         if (e.Button != Forms.MouseButtons.Left) return;
         if (_gear.Contains(e.Location)) OpenSettings();
+        else if (_folder.Contains(e.Location)) { if (!_busy) FolderRequested?.Invoke(this, EventArgs.Empty); }
         else if (!_busy) ToggleRequested?.Invoke(this, EventArgs.Empty);
     }
 
     protected override void OnMouseMove(Forms.MouseEventArgs e)
     {
         base.OnMouseMove(e);
+        _tooltip.SetToolTip(this, _folder.Contains(e.Location)
+            ? "Open USB folder on this PC (mounts here first if needed)"
+            : _gear.Contains(e.Location) ? "Settings" : _tray.Text + "\nO: open USB folder | S: settings");
         Cursor = _busy && !_gear.Contains(e.Location) ? Forms.Cursors.WaitCursor : Forms.Cursors.Hand;
     }
 
@@ -155,6 +165,11 @@ internal sealed class UsbTray : Forms.Form
     {
         if (keyData == Forms.Keys.Escape) { Hide(); return true; }
         if (keyData == Forms.Keys.S) { OpenSettings(); return true; }
+        if (keyData == Forms.Keys.O)
+        {
+            if (!_busy) FolderRequested?.Invoke(this, EventArgs.Empty);
+            return true;
+        }
         if (keyData == Forms.Keys.Enter || keyData == Forms.Keys.Space)
         {
             if (!_busy) ToggleRequested?.Invoke(this, EventArgs.Empty);

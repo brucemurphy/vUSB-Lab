@@ -113,6 +113,22 @@ internal static class VhdxService
             if (-not $part) { throw 'No usable partition found. Initialize and format the VHDX first.' }
             $null = Set-Partition -DiskNumber $disk.Number -PartitionNumber $part.PartitionNumber -NewDriveLetter $Letter
         }
+        function Get-HostFolder {
+            param([bool]$AssignLetter = $false)
+            $disk = Get-DiskImage -ImagePath $Vhdx | Get-Disk
+            $part = Get-Partition -DiskNumber $disk.Number |
+                Where-Object { $_.Type -notin 'Reserved', 'System', 'Recovery' -and -not $_.IsHidden } |
+                Sort-Object Size -Descending | Select-Object -First 1
+            if (-not $part) { throw 'No usable partition found on the mounted USB.' }
+            $driveLetter = [string]$part.DriveLetter
+            if ($driveLetter -notmatch '^[A-Za-z]$') {
+                if (-not $AssignLetter) { return $null }
+                Assert-LetterFree
+                $null = Set-Partition -DiskNumber $disk.Number -PartitionNumber $part.PartitionNumber -NewDriveLetter $Letter
+                $driveLetter = $Letter
+            }
+            return "${driveLetter}:\"
+        }
         function New-UsbDisk {
             if (-not [IO.Path]::IsPathRooted($Vhdx) -or [IO.Path]::GetExtension($Vhdx) -ine '.vhdx') {
                 throw 'Choose an absolute path ending in .vhdx.'
@@ -165,7 +181,7 @@ internal static class VhdxService
                 $result = [pscustomobject]@{ Vms = @(Get-VM | Sort-Object Name | Select-Object -ExpandProperty Name) }
             } else {
                 $state = Get-ImageState
-                if ($Action -eq 'Toggle') {
+                if ($Action -in 'Toggle', 'OpenFolder') {
                     if ($state -eq 'Unknown') { throw 'Select a virtual machine and a VHDX file in settings first.' }
                     $machine = Get-Machine
                     if ($state -eq 'VM') {
@@ -181,6 +197,17 @@ internal static class VhdxService
                                 }
                             } catch { throw "$failure Recovery also failed: $($_.Exception.Message). Check the disk attachment before retrying." }
                             throw "$failure The disk was restored to the VM."
+                        }
+                    } elseif ($Action -eq 'OpenFolder') {
+                        if ($state -eq 'None') {
+                            Assert-LetterFree
+                            try { Mount-Host } catch {
+                                $failure = $_.Exception.Message
+                                try {
+                                    if ((Get-DiskImage -ImagePath $Vhdx).Attached) { $null = Dismount-DiskImage -ImagePath $Vhdx }
+                                } catch { throw "$failure Could not detach the disk after mount failure: $($_.Exception.Message)." }
+                                throw $failure
+                            }
                         }
                     } else {
                         if (-not (Get-VMScsiController -VM $machine)) {
@@ -217,6 +244,12 @@ internal static class VhdxService
                     $state = Get-ImageState
                 }
                 $result = [pscustomobject]@{ State = $state }
+                if ($Action -eq 'OpenFolder') {
+                    if ($state -ne 'Host') { throw 'The USB could not be mounted on this PC.' }
+                }
+                if ($state -eq 'Host') {
+                    $result | Add-Member -NotePropertyName Folder -NotePropertyValue (Get-HostFolder -AssignLetter ($Action -eq 'OpenFolder'))
+                }
             }
             $result | ConvertTo-Json -Compress -Depth 4
         } catch {

@@ -20,7 +20,11 @@ The small gear opens a charcoal Fluent settings flyout with yellow accents, matc
 
 Creation accepts whole-number sizes from 1 to 65536 GiB. It never overwrites an existing file, and only formats the disk it just created. If initialization fails, the new file is retained with an explicit error so you can inspect or remove it. Dynamic disks grow with use; ensure the destination has enough space for the data you intend to store.
 
-The drive's LED is blue for VM attachment, green for host attachment, and gold while working. Click elsewhere or press **Esc** to dismiss. Press **S** on the USB to open settings; **Enter** or **Space** toggles the disk. Right-click the tray icon for settings or exit.
+The drive's LED is red for VM attachment, green for host attachment, and gold while working. The **USB button above the gear** opens the disk's folder in Explorer. It stays available while the disk is attached to the VM: one click moves it to the local host and opens the folder. A detached disk is mounted locally first; an already host-mounted disk stays mounted and opens at its actual drive letter. The same safe-eject precautions and occupied-letter checks apply.
+
+Click elsewhere or press **Esc** to dismiss. Press **O** to mount locally and open the USB folder, **S** for settings, or **Enter** / **Space** to toggle the disk. Right-click the tray icon for folder access, settings or exit.
+
+The app remembers the local folder from startup, refresh, saved settings and completed transfers. When it already knows the disk is on the host, folder access opens Explorer directly without querying PowerShell or checking mount state again. Refresh manually if you move the disk or change its drive letter outside the app.
 
 ## Get started
 
@@ -56,7 +60,7 @@ Open `vUSB LAB.slnx` in Visual Studio with WinUI desktop development support and
 Install [Inno Setup 6](https://jrsoftware.org/isinfo.php), then build EXE installers and portable ZIPs with the installed Visual Studio MSBuild:
 
 ```powershell
-.\scripts\Publish-Release.ps1 -Version 1.0.0
+.\scripts\Publish-Release.ps1 -Version 1.0.2
 ```
 
 Outputs are written to `artifacts`. Build both architectures on a Windows development machine with the corresponding SDK workloads. Do not trim or single-file publish WinUI.

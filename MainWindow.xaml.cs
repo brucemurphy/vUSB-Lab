@@ -21,6 +21,7 @@ public sealed partial class MainWindow : Window
     private string? _loadError;
     private AvailableRelease? _availableRelease;
     private string _diskState = "Unknown";
+    private string? _hostFolder;
 
     public MainWindow()
     {
@@ -43,6 +44,7 @@ public sealed partial class MainWindow : Window
         LetterChoice.SelectedItem = _settings.Letter + ":";
         _tray = new UsbTray();
         _tray.ToggleRequested += async (_, _) => await ToggleAsync();
+        _tray.FolderRequested += async (_, _) => await OpenFolderAsync();
         _tray.SettingsRequested += (_, _) => ShowSettings();
         _tray.ExitRequested += (_, _) => Quit();
         Activated += (_, args) =>
@@ -88,9 +90,11 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void ShowState(string state)
+    private void ShowState(System.Text.Json.JsonElement result)
     {
+        string state = result.GetProperty("State").GetString()!;
         _diskState = state;
+        _hostFolder = state == "Host" && result.TryGetProperty("Folder", out var folder) ? folder.GetString() : null;
         string message = state switch
         {
             "VM" => $"Attached to {_settings.Vm}. Click the USB to mount on this PC as {_settings.Letter}:.",
@@ -105,7 +109,7 @@ public sealed partial class MainWindow : Window
 
     private void ReportError(Exception error, bool preserveDiskState = false)
     {
-        if (!preserveDiskState) _diskState = "Unknown";
+        if (!preserveDiskState) { _diskState = "Unknown"; _hostFolder = null; }
         StatusBar.Severity = InfoBarSeverity.Error;
         StatusBar.Message = error.Message;
         _tray.UpdateState(_diskState, error.Message, false);
@@ -124,7 +128,7 @@ public sealed partial class MainWindow : Window
             foreach (var vm in result.GetProperty("Vms").EnumerateArray()) VmChoice.Items.Add(vm.GetString()!);
             if (VmChoice.Items.Contains(selected)) VmChoice.SelectedItem = selected;
             var state = await VhdxService.RunAsync("State", _settings);
-            ShowState(state.GetProperty("State").GetString()!);
+            ShowState(state);
             if (VmChoice.Items.Count == 0) throw new InvalidOperationException("No Hyper-V virtual machines were found on this PC.");
             if (_loadError is not null)
             {
@@ -150,11 +154,49 @@ public sealed partial class MainWindow : Window
         try
         {
             var result = await VhdxService.RunAsync("Toggle", _settings);
-            ShowState(result.GetProperty("State").GetString()!);
+            ShowState(result);
             _tray.Notify(StatusBar.Message);
         }
         catch (Exception error) { ReportError(error); ShowSettings(); }
         finally { SetBusy(false); }
+    }
+
+    private async Task OpenFolderAsync()
+    {
+        if (_busy) return;
+        if (_diskState == "Host")
+        {
+            try
+            {
+                OpenFolderInExplorer(_hostFolder
+                    ?? throw new InvalidOperationException("The local USB has no drive letter. Assign one and refresh its state."));
+            }
+            catch (Exception error) { ReportError(error, true); ShowSettings(); }
+            return;
+        }
+        SetBusy(true);
+        bool mounted = false;
+        try
+        {
+            var result = await VhdxService.RunAsync("OpenFolder", _settings);
+            ShowState(result);
+            mounted = true;
+            string folder = _hostFolder
+                ?? throw new InvalidDataException("The mounted USB did not return a folder.");
+            OpenFolderInExplorer(folder);
+        }
+        catch (Exception error) { ReportError(error, mounted); ShowSettings(); }
+        finally { SetBusy(false); }
+    }
+
+    private static void OpenFolderInExplorer(string folder)
+    {
+        if (!Directory.Exists(folder))
+            throw new IOException("The mounted USB folder is not accessible: " + folder + ". Refresh its state if it was moved outside the app.");
+        var start = new System.Diagnostics.ProcessStartInfo("explorer.exe") { UseShellExecute = true };
+        start.ArgumentList.Add(folder);
+        using var explorer = System.Diagnostics.Process.Start(start)
+            ?? throw new InvalidOperationException("Could not open the USB folder in Explorer.");
     }
 
     private async void Save_Click(object sender, RoutedEventArgs e)
@@ -171,7 +213,7 @@ public sealed partial class MainWindow : Window
             var result = await VhdxService.RunAsync("State", settings);
             VhdxService.Save(settings);
             _settings = settings;
-            ShowState(result.GetProperty("State").GetString()!);
+            ShowState(result);
             AppWindow.Hide();
             _tray.ShowUsb(false);
         }
